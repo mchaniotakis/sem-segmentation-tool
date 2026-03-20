@@ -1,0 +1,11 @@
+fastapi
+uvicorn
+python-multipart
+aiofiles
+transformers
+torch
+torchvision
+scikit-learn
+numpy
+pillow
+catboost

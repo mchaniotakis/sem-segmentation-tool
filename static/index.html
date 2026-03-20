@@ -1,0 +1,772 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Interactive Feature Segmentation</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<header>
+  <h1>Feature Segmentation</h1>
+</header>
+
+<div class="main-layout">
+
+  <!-- ── Left sidebar ──────────────────────────────────────────────────── -->
+  <aside class="sidebar">
+
+    <!-- Model -->
+    <div class="sidebar-section">
+      <h3>Model</h3>
+      <select id="model-select" style="width:100%">
+        <option value="">Loading…</option>
+      </select>
+    </div>
+
+    <!-- Features -->
+    <div class="sidebar-section">
+      <h3>Features</h3>
+      <div class="sidebar-row">
+        <label>Image Size</label>
+        <select id="img-size-select">
+          <option value="224">224</option>
+          <option value="336">336</option>
+          <option value="448" selected>448</option>
+          <option value="560">560</option>
+          <option value="672">672</option>
+        </select>
+      </div>
+      <div class="sidebar-row">
+        <label>PCA Dim</label>
+        <input type="range" id="pca-dim-slider" min="3" max="128" value="64">
+        <span class="range-val" id="pca-dim-val">64</span>
+      </div>
+    </div>
+
+    <!-- Brush -->
+    <div class="sidebar-section">
+      <h3>Brush</h3>
+      <div class="mode-toggle">
+        <button id="btn-pos" class="active-pos" disabled>Positive (P)</button>
+        <button id="btn-neg" disabled>Negative (N)</button>
+      </div>
+      <div class="sidebar-row" style="margin-top:6px">
+        <label for="brush-size">Size</label>
+        <input type="range" id="brush-size" min="1" max="30" value="8">
+        <span class="range-val" id="brush-val">8</span>
+      </div>
+    </div>
+
+    <!-- Overlay -->
+    <div class="sidebar-section">
+      <h3>Overlay</h3>
+      <div class="sidebar-row">
+        <label>PCA &rarr; RGB</label>
+        <input type="number" id="pca-c0" min="0" max="63" value="0">
+        <input type="number" id="pca-c1" min="0" max="63" value="1">
+        <input type="number" id="pca-c2" min="0" max="63" value="2">
+      </div>
+      <div class="sidebar-row">
+        <label for="threshold-slider">Threshold</label>
+        <input type="range" id="threshold-slider" min="0" max="100" value="50">
+        <span class="range-val" id="threshold-val">0.50</span>
+      </div>
+      <div class="sidebar-row">
+        <label for="opacity-slider">Opacity</label>
+        <input type="range" id="opacity-slider" min="0" max="100" value="50">
+        <span class="range-val" id="opacity-val">0.50</span>
+      </div>
+    </div>
+
+    <!-- Classifier -->
+    <div class="sidebar-section">
+      <h3>Classifier</h3>
+      <div class="sidebar-row">
+        <label for="classifier-select">Method</label>
+        <select id="classifier-select">
+          <option value="random-forest">Loading…</option>
+        </select>
+      </div>
+      <div class="sidebar-row">
+        <label for="trees-slider">Trees</label>
+        <input type="range" id="trees-slider" min="50" max="500" step="10" value="100">
+        <span class="range-val" id="trees-val">100</span>
+      </div>
+      <div class="sidebar-row">
+        <label for="depth-slider">Depth</label>
+        <input type="range" id="depth-slider" min="4" max="30" value="12">
+        <span class="range-val" id="depth-val">12</span>
+      </div>
+    </div>
+
+    <!-- Actions -->
+    <div class="sidebar-section">
+      <h3>Actions</h3>
+      <div class="sidebar-actions">
+        <label class="file-btn" for="file-input">Upload Image</label>
+        <input type="file" id="file-input" accept="image/*">
+        <button id="btn-embeddings" disabled>Show Embeddings (E)</button>
+        <button id="btn-clear" disabled>Clear Strokes</button>
+        <button id="btn-reset" disabled>Reset All</button>
+      </div>
+    </div>
+
+    <!-- Metrics -->
+    <div class="sidebar-section">
+      <h3>Metrics</h3>
+      <div class="sidebar-metric">
+        <span style="color:#aaa">Train Acc</span>
+        <span id="train-acc">&mdash;</span>
+      </div>
+      <div class="sidebar-metric">
+        <span style="color:#aaa">Val Acc</span>
+        <span id="val-acc">&mdash;</span>
+      </div>
+    </div>
+
+  </aside>
+
+  <!-- ── Canvas ───────────────────────────────────────────────────────── -->
+  <div class="canvas-area">
+    <div class="canvas-wrapper">
+      <div id="draw-placeholder" class="placeholder">Upload an image to begin</div>
+      <canvas id="draw-canvas" style="display:none"></canvas>
+      <div class="canvas-label">Draw brush strokes (green = positive, red = negative)</div>
+    </div>
+  </div>
+
+</div>
+
+<div class="status-bar">
+  <div class="status-msg" id="status">Ready</div>
+</div>
+
+<script>
+// ── DOM refs ──────────────────────────────────────────────────────────────
+const modelSelect      = document.getElementById('model-select');
+const imgSizeSelect    = document.getElementById('img-size-select');
+const pcaDimSlider     = document.getElementById('pca-dim-slider');
+const pcaDimVal        = document.getElementById('pca-dim-val');
+const pcaC0            = document.getElementById('pca-c0');
+const pcaC1            = document.getElementById('pca-c1');
+const pcaC2            = document.getElementById('pca-c2');
+const fileInput        = document.getElementById('file-input');
+const drawCanvas       = document.getElementById('draw-canvas');
+const drawPH           = document.getElementById('draw-placeholder');
+const btnPos           = document.getElementById('btn-pos');
+const btnNeg           = document.getElementById('btn-neg');
+const btnClear         = document.getElementById('btn-clear');
+const btnReset         = document.getElementById('btn-reset');
+const btnEmbeddings    = document.getElementById('btn-embeddings');
+const brushSlider      = document.getElementById('brush-size');
+const brushVal         = document.getElementById('brush-val');
+const thresholdSlider  = document.getElementById('threshold-slider');
+const thresholdVal     = document.getElementById('threshold-val');
+const opacitySlider    = document.getElementById('opacity-slider');
+const opacityVal       = document.getElementById('opacity-val');
+const classifierSelect = document.getElementById('classifier-select');
+const treesSlider      = document.getElementById('trees-slider');
+const treesVal         = document.getElementById('trees-val');
+const depthSlider      = document.getElementById('depth-slider');
+const depthVal         = document.getElementById('depth-val');
+const trainAccEl       = document.getElementById('train-acc');
+const valAccEl         = document.getElementById('val-acc');
+const statusEl         = document.getElementById('status');
+
+const drawCtx = drawCanvas.getContext('2d');
+
+// ── State ─────────────────────────────────────────────────────────────────
+let sessionId      = null;
+let displayImage   = null;   // Image object
+let embeddingImage = null;   // Image object for PCA-3 visualization
+let showEmbeddings = false;
+let imgW = 0, imgH = 0;
+
+let brushMode  = 'positive';   // 'positive' | 'negative'
+let brushSize  = 8;
+let drawing    = false;
+let segPending = false;
+let segDirty = false;
+let currentFile = null;  // last uploaded File, for re-extraction on model change
+
+// Pixel sets stored as "x,y" strings for dedup
+let positiveSet = new Set();
+let negativeSet = new Set();
+
+// Cached raw mask — Uint8Array of grayscale pixel values (0-255)
+let cachedMask = null;
+
+// ── Helpers ───────────────────────────────────────────────────────────────
+function setStatus(msg) { statusEl.textContent = msg; }
+
+function canvasCoords(e, canvas) {
+    const sx = canvas.width  / canvas.clientWidth;
+    const sy = canvas.height / canvas.clientHeight;
+    return [Math.round(e.offsetX * sx), Math.round(e.offsetY * sy)];
+}
+
+// ── Brush drawing ─────────────────────────────────────────────────────────
+function collectPixels(cx, cy, radius, targetSet) {
+    const r = Math.max(radius, 1);
+    for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+            if (dx * dx + dy * dy <= r * r) {
+                const px = cx + dx;
+                const py = cy + dy;
+                if (px >= 0 && px < imgW && py >= 0 && py < imgH) {
+                    targetSet.add(px + ',' + py);
+                }
+            }
+        }
+    }
+}
+
+function drawBrush(cx, cy, radius) {
+    const color = brushMode === 'positive'
+        ? 'rgba(46,204,113,0.55)'
+        : 'rgba(231,76,60,0.55)';
+    drawCtx.fillStyle = color;
+    drawCtx.beginPath();
+    drawCtx.arc(cx, cy, Math.max(radius, 1), 0, Math.PI * 2);
+    drawCtx.fill();
+}
+
+function redrawStrokes() {
+    const baseImg = showEmbeddings ? embeddingImage : displayImage;
+    drawCtx.drawImage(baseImg, 0, 0, imgW, imgH);
+    drawCtx.fillStyle = 'rgba(46,204,113,0.55)';
+    for (const key of positiveSet) {
+        const [x, y] = key.split(',').map(Number);
+        drawCtx.fillRect(x, y, 1, 1);
+    }
+    drawCtx.fillStyle = 'rgba(231,76,60,0.55)';
+    for (const key of negativeSet) {
+        const [x, y] = key.split(',').map(Number);
+        drawCtx.fillRect(x, y, 1, 1);
+    }
+}
+
+// ── Canvas mouse events ───────────────────────────────────────────────────
+drawCanvas.addEventListener('mousedown', (e) => {
+    if (!sessionId) return;
+    drawing = true;
+    const [x, y] = canvasCoords(e, drawCanvas);
+    const set = brushMode === 'positive' ? positiveSet : negativeSet;
+    collectPixels(x, y, brushSize, set);
+    drawBrush(x, y, brushSize);
+});
+
+drawCanvas.addEventListener('mousemove', (e) => {
+    if (!drawing) return;
+    const [x, y] = canvasCoords(e, drawCanvas);
+    const set = brushMode === 'positive' ? positiveSet : negativeSet;
+    collectPixels(x, y, brushSize, set);
+    drawBrush(x, y, brushSize);
+});
+
+drawCanvas.addEventListener('mouseup',    onStrokeEnd);
+drawCanvas.addEventListener('mouseleave', onStrokeEnd);
+
+function onStrokeEnd() {
+    if (!drawing) return;
+    drawing = false;
+    if (positiveSet.size > 0 && negativeSet.size > 0) {
+        requestSegmentation();
+    }
+}
+
+function dilateBinary(src, width, height) {
+    const out = new Uint8Array(src.length);
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            let on = 0;
+            for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1) && !on; ny++) {
+                for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx++) {
+                    if (src[ny * width + nx]) {
+                        on = 1;
+                        break;
+                    }
+                }
+            }
+            out[y * width + x] = on;
+        }
+    }
+    return out;
+}
+
+function erodeBinary(src, width, height) {
+    const out = new Uint8Array(src.length);
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            let on = 1;
+            for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1) && on; ny++) {
+                for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx++) {
+                    if (!src[ny * width + nx]) {
+                        on = 0;
+                        break;
+                    }
+                }
+            }
+            out[y * width + x] = on;
+        }
+    }
+    return out;
+}
+
+function removeSmallRegions(binary, width, height, targetValue, maxSize, fillValue, keepBorderTouching) {
+    const visited = new Uint8Array(binary.length);
+    const stack = new Int32Array(binary.length);
+    const region = [];
+
+    for (let i = 0; i < binary.length; i++) {
+        if (visited[i] || binary[i] !== targetValue) continue;
+
+        let size = 0;
+        let top = 0;
+        let touchesBorder = false;
+        region.length = 0;
+        stack[top++] = i;
+        visited[i] = 1;
+
+        while (top > 0) {
+            const idx = stack[--top];
+            region.push(idx);
+            size++;
+
+            const x = idx % width;
+            const y = (idx / width) | 0;
+            if (x === 0 || y === 0 || x === width - 1 || y === height - 1) touchesBorder = true;
+
+            const neighbors = [idx - 1, idx + 1, idx - width, idx + width];
+            for (const next of neighbors) {
+                if (next < 0 || next >= binary.length) continue;
+                const nx = next % width;
+                const ny = (next / width) | 0;
+                if (Math.abs(nx - x) + Math.abs(ny - y) !== 1) continue;
+                if (!visited[next] && binary[next] === targetValue) {
+                    visited[next] = 1;
+                    stack[top++] = next;
+                }
+            }
+        }
+
+        if (size <= maxSize && (!keepBorderTouching || !touchesBorder)) {
+            for (const idx of region) binary[idx] = fillValue;
+        }
+    }
+
+    return binary;
+}
+
+function buildPostProcessedMask() {
+    const threshold = parseInt(thresholdSlider.value, 10) / 100;
+    const n = imgW * imgH;
+    let binary = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+        binary[i] = (cachedMask[i] / 255) > threshold ? 1 : 0;
+    }
+
+    binary = erodeBinary(dilateBinary(binary, imgW, imgH), imgW, imgH);
+    binary = dilateBinary(erodeBinary(binary, imgW, imgH), imgW, imgH);
+
+    const minIslandSize = Math.max(24, Math.round(n * 0.0003));
+    const maxHoleSize = Math.max(24, Math.round(n * 0.0004));
+    binary = removeSmallRegions(binary, imgW, imgH, 1, minIslandSize, 0, false);
+    binary = removeSmallRegions(binary, imgW, imgH, 0, maxHoleSize, 1, true);
+    return binary;
+}
+
+// ── Overlay rendering (uses cached mask + sliders, composited on draw canvas) ─
+function reRenderOverlay() {
+    if (!cachedMask || !displayImage) return;
+
+    // Redraw base image + brush strokes first
+    redrawStrokes();
+
+    const opacity = parseInt(opacitySlider.value, 10) / 100;
+    const n = imgW * imgH;
+    const binary = buildPostProcessedMask();
+
+    // Edge detection: foreground pixel with any 4-neighbor being 0 or OOB
+    const edge = new Uint8Array(n);
+    for (let y = 0; y < imgH; y++) {
+        for (let x = 0; x < imgW; x++) {
+            const idx = y * imgW + x;
+            if (!binary[idx]) continue;
+            if (x === 0          || !binary[idx - 1]    ||
+                x === imgW - 1   || !binary[idx + 1]    ||
+                y === 0          || !binary[idx - imgW] ||
+                y === imgH - 1   || !binary[idx + imgW]) {
+                edge[idx] = 1;
+            }
+        }
+    }
+
+    // Composite overlay onto the draw canvas
+    const imgData = drawCtx.getImageData(0, 0, imgW, imgH);
+    const d = imgData.data;
+    const fillAlpha = opacity * 0.15;
+    const edgeAlpha = opacity;
+
+    for (let i = 0; i < n; i++) {
+        if (!binary[i]) continue;
+        const a = edge[i] ? edgeAlpha : fillAlpha;
+        const pi = i * 4;
+        d[pi]     = Math.round(d[pi]     * (1 - a));
+        d[pi + 1] = Math.round(d[pi + 1] * (1 - a) + 255 * a);
+        d[pi + 2] = Math.round(d[pi + 2] * (1 - a));
+    }
+    drawCtx.putImageData(imgData, 0, 0);
+}
+
+// ── Segmentation request ──────────────────────────────────────────────────
+async function requestSegmentation() {
+    if (segPending) {
+        segDirty = true;
+        return;
+    }
+
+    segPending = true;
+    segDirty = false;
+    setStatus('Segmenting \u2026');
+
+    const posPixels = [...positiveSet].map(s => s.split(',').map(Number));
+    const negPixels = [...negativeSet].map(s => s.split(',').map(Number));
+
+    try {
+        const resp = await fetch('/api/segment', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                session_id: sessionId,
+                positive_pixels: posPixels,
+                negative_pixels: negPixels,
+                classifier: classifierSelect.value,
+                n_estimators: parseInt(treesSlider.value, 10),
+                max_depth: parseInt(depthSlider.value, 10),
+            }),
+        });
+        const data = await resp.json();
+        if (data.error) { setStatus('Error: ' + data.error); return; }
+
+        trainAccEl.textContent = data.train_acc.toFixed(4);
+        valAccEl.textContent   = data.val_acc.toFixed(4);
+
+        // Decode mask PNG into cached Uint8Array
+        decodeMaskAndRender(data.mask_image);
+        setStatus('Ready');
+    } catch (err) {
+        setStatus('Request failed');
+        console.error(err);
+    } finally {
+        segPending = false;
+        if (segDirty && positiveSet.size > 0 && negativeSet.size > 0) {
+            Promise.resolve().then(requestSegmentation);
+        }
+    }
+}
+
+function decodeMaskAndRender(maskB64) {
+    const maskImg = new Image();
+    maskImg.onload = () => {
+        const tmp = document.createElement('canvas');
+        tmp.width = imgW; tmp.height = imgH;
+        const tCtx = tmp.getContext('2d');
+        tCtx.drawImage(maskImg, 0, 0, imgW, imgH);
+        const maskData = tCtx.getImageData(0, 0, imgW, imgH);
+
+        // Extract single-channel grayscale into Uint8Array
+        cachedMask = new Uint8Array(imgW * imgH);
+        for (let i = 0; i < cachedMask.length; i++) {
+            cachedMask[i] = maskData.data[i * 4]; // R channel of grayscale PNG
+        }
+
+        reRenderOverlay();
+    };
+    maskImg.src = 'data:image/png;base64,' + maskB64;
+}
+
+// ── Canvas redraw helper ──────────────────────────────────────────────────
+function redrawCanvas() {
+    if (cachedMask) { reRenderOverlay(); } else { redrawStrokes(); }
+}
+
+// ── Embeddings toggle ─────────────────────────────────────────────────────
+btnEmbeddings.addEventListener('click', () => {
+    if (!embeddingImage) return;
+    showEmbeddings = !showEmbeddings;
+    btnEmbeddings.textContent = showEmbeddings ? 'Show Image (E)' : 'Show Embeddings (E)';
+    redrawCanvas();
+});
+
+// ── Populate model dropdown ───────────────────────────────────────────────
+fetch('/api/models').then(r => r.json()).then(models => {
+    modelSelect.innerHTML = '';
+    models.forEach(m => {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = m.display_name;
+        modelSelect.appendChild(opt);
+    });
+});
+
+fetch('/api/classifiers').then(r => r.json()).then(classifiers => {
+    classifierSelect.innerHTML = '';
+    classifiers.forEach(c => {
+        const opt = document.createElement('option');
+        opt.value = c.id;
+        opt.textContent = c.available ? c.display_name : c.display_name + ' (Unavailable)';
+        opt.disabled = !c.available;
+        classifierSelect.appendChild(opt);
+    });
+    if (!classifierSelect.value) {
+        classifierSelect.value = 'random-forest';
+    }
+});
+
+// ── Upload / re-extract ───────────────────────────────────────────────────
+async function uploadAndExtract(file) {
+    if (!file) return;
+
+    setStatus('Extracting features (' + modelSelect.selectedOptions[0].text + ') \u2026');
+    btnPos.disabled = btnNeg.disabled = btnClear.disabled = btnReset.disabled = true;
+
+    const form = new FormData();
+    form.append('file', file);
+
+    try {
+        const uploadParams = new URLSearchParams({
+            model_id: modelSelect.value,
+            img_size: imgSizeSelect.value,
+            pca_dim: pcaDimSlider.value,
+        });
+        const resp = await fetch('/api/upload?' + uploadParams, { method: 'POST', body: form });
+        const data = await resp.json();
+        if (data.error) { setStatus('Error: ' + data.error); return; }
+
+        sessionId = data.session_id;
+        const oldW = imgW, oldH = imgH;
+        imgW = data.width;
+        imgH = data.height;
+
+        // Rescale brush strokes if image dimensions changed
+        if (oldW > 0 && oldH > 0 && (oldW !== imgW || oldH !== imgH)) {
+            const scaleX = imgW / oldW, scaleY = imgH / oldH;
+            function rescaleSet(s) {
+                const newSet = new Set();
+                for (const key of s) {
+                    const [x, y] = key.split(',').map(Number);
+                    const nx = Math.round(x * scaleX), ny = Math.round(y * scaleY);
+                    if (nx >= 0 && nx < imgW && ny >= 0 && ny < imgH) newSet.add(nx + ',' + ny);
+                }
+                return newSet;
+            }
+            positiveSet = rescaleSet(positiveSet);
+            negativeSet = rescaleSet(negativeSet);
+        }
+
+        // Decode embedding image (enable button only once fully loaded)
+        embeddingImage = null;
+        showEmbeddings = false;
+        btnEmbeddings.textContent = 'Show Embeddings (E)';
+        btnEmbeddings.disabled = true;
+        const _embImg = new Image();
+        _embImg.onload = () => {
+            embeddingImage = _embImg;
+            btnEmbeddings.disabled = false;
+        };
+        _embImg.src = 'data:image/jpeg;base64,' + data.embedding_image;
+
+        // Update PCA component input max values
+        const maxComp = parseInt(pcaDimSlider.value, 10) - 1;
+        [pcaC0, pcaC1, pcaC2].forEach(el => {
+            el.max = maxComp;
+            if (parseInt(el.value, 10) > maxComp) el.value = maxComp;
+        });
+
+        displayImage = new Image();
+        displayImage.onload = () => {
+            drawCanvas.width  = imgW;
+            drawCanvas.height = imgH;
+
+            drawCanvas.style.display = 'block';
+            drawPH.style.display     = 'none';
+
+            // Invalidate stale mask but preserve brush strokes
+            cachedMask = null;
+            trainAccEl.textContent = '\u2014';
+            valAccEl.textContent   = '\u2014';
+
+            // Redraw base image with existing strokes
+            redrawStrokes();
+
+            btnPos.disabled = btnNeg.disabled = false;
+            btnClear.disabled = btnReset.disabled = false;
+
+            // Re-segment with preserved strokes if both classes present
+            if (positiveSet.size > 0 && negativeSet.size > 0) {
+                requestSegmentation();
+            } else {
+                setStatus('Ready \u2014 draw strokes to segment');
+            }
+        };
+        displayImage.src = 'data:image/jpeg;base64,' + data.display_image;
+    } catch (err) {
+        setStatus('Upload failed');
+        console.error(err);
+    }
+}
+
+fileInput.addEventListener('change', () => {
+    const file = fileInput.files[0];
+    if (!file) return;
+    currentFile = file;
+    positiveSet.clear();
+    negativeSet.clear();
+    cachedMask = null;
+    uploadAndExtract(file);
+});
+
+modelSelect.addEventListener('change', () => {
+    if (currentFile) uploadAndExtract(currentFile);
+});
+
+imgSizeSelect.addEventListener('change', () => {
+    if (currentFile) uploadAndExtract(currentFile);
+});
+
+pcaDimSlider.addEventListener('input', () => {
+    pcaDimVal.textContent = pcaDimSlider.value;
+});
+pcaDimSlider.addEventListener('change', () => {
+    // Update PCA component max values and clamp
+    const maxComp = parseInt(pcaDimSlider.value, 10) - 1;
+    [pcaC0, pcaC1, pcaC2].forEach(el => {
+        el.max = maxComp;
+        if (parseInt(el.value, 10) > maxComp) el.value = maxComp;
+    });
+    if (currentFile) uploadAndExtract(currentFile);
+});
+
+// PCA component pickers — lightweight re-viz, no re-extraction
+async function fetchPcaViz() {
+    if (!sessionId) return;
+    const params = new URLSearchParams({
+        session_id: sessionId,
+        c0: pcaC0.value,
+        c1: pcaC1.value,
+        c2: pcaC2.value,
+    });
+    try {
+        const resp = await fetch('/api/pca-viz?' + params);
+        const data = await resp.json();
+        if (data.error) { setStatus('Error: ' + data.error); return; }
+        const img = new Image();
+        img.onload = () => {
+            embeddingImage = img;
+            if (showEmbeddings) redrawCanvas();
+        };
+        img.src = 'data:image/jpeg;base64,' + data.embedding_image;
+    } catch (err) {
+        console.error(err);
+    }
+}
+pcaC0.addEventListener('change', fetchPcaViz);
+pcaC1.addEventListener('change', fetchPcaViz);
+pcaC2.addEventListener('change', fetchPcaViz);
+
+// ── Sidebar controls ──────────────────────────────────────────────────────
+btnPos.addEventListener('click', () => {
+    brushMode = 'positive';
+    btnPos.className = 'active-pos';
+    btnNeg.className = '';
+});
+
+btnNeg.addEventListener('click', () => {
+    brushMode = 'negative';
+    btnNeg.className = 'active-neg';
+    btnPos.className = '';
+});
+
+brushSlider.addEventListener('input', () => {
+    brushSize = parseInt(brushSlider.value, 10);
+    brushVal.textContent = brushSize;
+});
+
+// Threshold & opacity — instant re-render, no API call
+thresholdSlider.addEventListener('input', () => {
+    thresholdVal.textContent = (parseInt(thresholdSlider.value, 10) / 100).toFixed(2);
+    reRenderOverlay();
+});
+
+opacitySlider.addEventListener('input', () => {
+    opacityVal.textContent = (parseInt(opacitySlider.value, 10) / 100).toFixed(2);
+    reRenderOverlay();
+});
+
+// Classifier params — auto re-segment when changed (if strokes exist)
+treesSlider.addEventListener('input', () => {
+    treesVal.textContent = treesSlider.value;
+});
+treesSlider.addEventListener('change', () => {
+    if (positiveSet.size > 0 && negativeSet.size > 0) requestSegmentation();
+});
+
+depthSlider.addEventListener('input', () => {
+    depthVal.textContent = depthSlider.value;
+});
+depthSlider.addEventListener('change', () => {
+    if (positiveSet.size > 0 && negativeSet.size > 0) requestSegmentation();
+});
+
+classifierSelect.addEventListener('change', () => {
+    if (positiveSet.size > 0 && negativeSet.size > 0) requestSegmentation();
+});
+
+// Clear & Reset
+btnClear.addEventListener('click', () => {
+    positiveSet.clear();
+    negativeSet.clear();
+    cachedMask = null;
+    segDirty = false;
+    if (displayImage) {
+        const baseImg = showEmbeddings ? embeddingImage : displayImage;
+        drawCtx.drawImage(baseImg, 0, 0, imgW, imgH);
+    }
+    trainAccEl.textContent = '\u2014';
+    valAccEl.textContent   = '\u2014';
+    setStatus('Strokes cleared');
+});
+
+btnReset.addEventListener('click', () => {
+    positiveSet.clear();
+    negativeSet.clear();
+    cachedMask = null;
+    segDirty = false;
+    sessionId = null;
+    currentFile = null;
+    displayImage = null;
+    embeddingImage = null;
+    showEmbeddings = false;
+    btnEmbeddings.textContent = 'Show Embeddings (E)';
+    drawCanvas.style.display = 'none';
+    drawPH.style.display     = 'block';
+    btnPos.disabled = btnNeg.disabled = btnClear.disabled = btnReset.disabled = true;
+    btnEmbeddings.disabled = true;
+    trainAccEl.textContent = '\u2014';
+    valAccEl.textContent   = '\u2014';
+    fileInput.value = '';
+    setStatus('Ready');
+});
+
+// Keyboard shortcuts
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'p' || e.key === 'P') btnPos.click();
+    if (e.key === 'n' || e.key === 'N') btnNeg.click();
+    if (e.key === 'e' || e.key === 'E') btnEmbeddings.click();
+});
+</script>
+</body>
+</html>
